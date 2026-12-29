@@ -1,6 +1,6 @@
 name: flutter_api_scenarios
 description: Named, switchable API scenarios for Flutter and Dart development.
-version: 0.1.0
+version: 0.1.1
 repository: https://github.com/iampriyansh/flutter_api_scenarios
 issue_tracker: https://github.com/iampriyansh/flutter_api_scenarios/issues
 topics:
@@ -13,7 +13,7 @@ environment:
   sdk: '>=3.3.0 <4.0.0'
 dependencies:
   dio: ^5.11.1
-  http: ^1.7.0
+  http: ^1.2.2
 dev_dependencies:
   lints: ^5.1.1
   test: ^1.25.8

@@ -40,6 +40,9 @@ class ApiScenarioHttpClient extends http.BaseClient {
     if (result == null) {
       final forwarded = http.Request(request.method, request.url)
         ..headers.addAll(request.headers)
+        ..persistentConnection = request.persistentConnection
+        ..followRedirects = request.followRedirects
+        ..maxRedirects = request.maxRedirects
         ..bodyBytes = bytes;
       return _innerClient.send(forwarded);
     }

@@ -175,6 +175,20 @@ void main() {
       );
       addTearDown(controller.dispose);
       expect(() => controller.setScenario('one'), returnsNormally);
+
+      var releaseMode = false;
+      final guarded = ApiScenarioController(
+        scenarios: [
+          ApiScenario(name: 'one', routes: const []),
+          ApiScenario(name: 'two', routes: const []),
+        ],
+        initialScenario: 'one',
+        rejectActivationInRelease: true,
+        isReleaseMode: () => releaseMode,
+      );
+      addTearDown(guarded.dispose);
+      releaseMode = true;
+      expect(() => guarded.setScenario('two'), throwsStateError);
     });
   });
 
@@ -193,5 +207,17 @@ void main() {
         contains('bad.json'),
       )),
     );
+  });
+
+  test('dispose closes scenario and log streams', () async {
+    final controller = ApiScenarioController(
+      scenarios: [ApiScenario(name: 'one', routes: const [])],
+      initialScenario: 'one',
+    );
+    final scenarioDone = expectLater(controller.scenarioStream, emitsDone);
+    final logsDone = expectLater(controller.logsStream, emitsDone);
+    await controller.dispose();
+    await Future.wait([scenarioDone, logsDone]);
+    await controller.dispose();
   });
 }

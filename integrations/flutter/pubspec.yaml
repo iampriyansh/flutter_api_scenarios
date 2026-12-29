@@ -2,10 +2,20 @@ name: flutter_api_scenarios_flutter
 description: Optional Flutter debug panel for flutter_api_scenarios.
 version: 0.1.0
 repository: https://github.com/iampriyansh/flutter_api_scenarios/tree/main/integrations/flutter
+issue_tracker: https://github.com/iampriyansh/flutter_api_scenarios/issues
+topics:
+  - flutter
+  - mock
+  - dio
+  - http
 environment:
   sdk: '>=3.3.0 <4.0.0'
   flutter: '>=3.19.0'
 dependencies:
   flutter:
     sdk: flutter
-  flutter_api_scenarios: ^0.1.0
+  flutter_api_scenarios: ^0.1.1
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  lints: ^5.1.1

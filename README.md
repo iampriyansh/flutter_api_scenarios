@@ -1,27 +1,31 @@
 # flutter_api_scenarios
 
-Named, switchable API response scenarios for Dart and Flutter development. Define a reusable set of routes, switch the active scenario while the app runs, and use the same behavior with Dio or `package:http`.
-
-The exact package name was checked against pub.dev search on 25 December 2026; no exact package listing appeared. Similar tools include `mock_api_interceptor`, `deceiver`, and `mock_api_assets`. This package focuses on one named scenario selected across client integrations, with explicit fallback behavior, bounded request logs, fixtures, and an optional separate Flutter panel.
+Named, switchable API responses for Dart and Flutter. This package lets you build realistic loading, empty, error, offline, and delayed states without editing application code or changing the API server. The same controller can drive Dio and `package:http`; the optional Flutter companion adds a debug panel for switching scenarios at runtime.
 
 ## Install
 
-```yaml
-dependencies:
-  flutter_api_scenarios: ^0.1.0
-  dio: ^5.11.1 # only if your app uses Dio
-  http: ^1.7.0 # only if your app uses package:http
+```sh
+dart pub add flutter_api_scenarios
 ```
 
-Import only the APIs you use:
+Add the HTTP client your app uses, plus the companion package if you want its Flutter panel:
+
+```yaml
+dependencies:
+  flutter_api_scenarios: ^0.1.1
+  dio: ^5.11.1 # if using Dio
+  http: ^1.2.2 # if using package:http
+  flutter_api_scenarios_flutter: ^0.1.0 # optional Flutter UI
+```
 
 ```dart
 import 'package:flutter_api_scenarios/flutter_api_scenarios.dart';
 import 'package:flutter_api_scenarios/flutter_api_scenarios_dio.dart';
-// Or: package:flutter_api_scenarios/flutter_api_scenarios_http.dart
+// Or, for package:http:
+import 'package:flutter_api_scenarios/flutter_api_scenarios_http.dart';
 ```
 
-The core has no Flutter import. The Flutter panel is a companion package under `integrations/flutter`; add it only to apps that need the UI. Publish the core package first, then publish the companion package as `flutter_api_scenarios_flutter`.
+The core requires Dart 3.3 or newer. The package currently depends on both Dio and `http` so either adapter is available from the same core package. Its `http` range starts at 1.2.2 because later compatible releases may require a newer Dart SDK.
 
 ## Define and switch scenarios
 
@@ -38,19 +42,11 @@ final scenarios = ApiScenarioController(
     ]),
     ApiScenario(name: 'unauthorized', routes: [
       ApiRoute.get('/users', statusCode: 401,
-        response: {'error': 'unauthorized'}),
+          response: {'error': 'unauthorized'}),
     ]),
     ApiScenario(name: 'serverError', routes: [
       ApiRoute.get('/users', statusCode: 500,
-        response: {'error': 'server_error'}),
-    ]),
-    ApiScenario(name: 'timeout', routes: [
-      ApiRoute(method: 'GET', path: '/users',
-        failure: ApiScenarioFailure.timeout),
-    ]),
-    ApiScenario(name: 'slowNetwork', routes: [
-      ApiRoute.get('/users', response: {'users': []},
-        delay: const Duration(milliseconds: 1200)),
+          response: {'error': 'server_error'}),
     ]),
   ],
   initialScenario: 'success',
@@ -60,13 +56,16 @@ final scenarios = ApiScenarioController(
 scenarios.setScenario('empty');
 ```
 
-`ApiRoute.get`, `.post`, `.put`, and `.delete` are shortcuts; use `ApiRoute` for other methods. Paths are exact path matches (including a leading `/`); query matching is opt-in and matches the listed values. Body matching is opt-in with `matchRequestBody: true`. Bodies can be static JSON-compatible data or produced by a synchronous/asynchronous `responseBuilder`. Route and scenario configuration collections are copied and made unmodifiable.
+`ApiRoute.get`, `.post`, `.put`, and `.delete` are shortcuts. For any method, construct `ApiRoute(method: 'PATCH', path: '/users/1', response: ...)`. Methods compare without regard to case. Paths compare exactly, including the leading slash and any trailing slash: `/users` does not match `/users/`. A route's query constraints compare only the listed keys and values; extra request query keys are allowed. Repeated query values are compared as a list. Body comparison is disabled by default; pass `matchRequestBody: true` and `requestBody` to enable structural JSON matching.
+
+Callbacks can generate a response from the request. `responseBuilder` may return a value or a `Future`:
 
 ```dart
-ApiRoute.post('/users',
+ApiRoute.post(
+  '/users',
   queryParameters: {'source': 'signup'},
-  requestBody: {'role': 'member'},
   matchRequestBody: true,
+  requestBody: {'name': 'Asha'},
   responseBuilder: (request) => {
     'id': 2,
     'name': (request.body as Map)['name'],
@@ -74,105 +73,130 @@ ApiRoute.post('/users',
 )
 ```
 
-## Fallback policy
-
-Unmatched requests always follow the configured policy. There is no silent drop:
-
-* `passThrough` sends the original request through the real client. It is the default.
-* `mockResponse` returns `fallbackResponse` for every unmatched request.
-* `throwError` throws `ApiScenarioException` with the method, URI, and scenario name.
-
-`mockResponse` requires an `ApiScenarioResponse`. Requests that pass through are recorded as non-mocked entries; the log measures scenario resolution time for those entries, not the real network duration.
+Static response values and route configuration collections are copied and made unmodifiable. `ApiScenarioFixtures` can load JSON through a caller-provided loader, such as Flutter's `rootBundle.loadString`; fixtures do not need to be files on the host filesystem.
 
 ## Dio
 
 ```dart
-final dio = Dio()
+import 'package:dio/dio.dart';
+import 'package:flutter_api_scenarios/flutter_api_scenarios.dart';
+import 'package:flutter_api_scenarios/flutter_api_scenarios_dio.dart';
+
+final scenarios = ApiScenarioController(
+  scenarios: [
+    ApiScenario(name: 'success', routes: [
+      ApiRoute.get('/users', response: {'users': []}),
+    ]),
+    ApiScenario(name: 'unauthorized', routes: [
+      ApiRoute.get('/users', statusCode: 401,
+          response: {'error': 'unauthorized'}),
+    ]),
+  ],
+  initialScenario: 'success',
+  fallback: ApiScenarioFallback.throwError,
+);
+final dio = Dio(BaseOptions(baseUrl: 'https://api.example.test'))
   ..interceptors.add(ApiScenarioDioInterceptor(scenarios));
 
 final response = await dio.get('/users');
+scenarios.setScenario('unauthorized');
+try {
+  await dio.get('/users');
+} on DioException catch (error) {
+  print(error.response?.statusCode); // 401 with Dio's default validateStatus
+}
 ```
 
-Mock HTTP errors follow `RequestOptions.validateStatus`, so a 401/500 normally arrives as Dio's `DioExceptionType.badResponse` with the mocked response attached. Simulated timeouts and connection failures become Dio timeout and connection errors. When unmatched, the interceptor passes the request to subsequent Dio interceptors and the adapter.
+Mock responses follow the request's `validateStatus`. With Dio's default, 2xx resolves normally and 401/500 throw a `DioException` of type `badResponse`, with the mocked response attached. A custom `validateStatus` can accept those statuses. `ApiScenarioFailure.timeout` and `.connection` simulate transport failures; they are distinct from returning an HTTP 408/500 response. A route `delay` waits before returning its response and is useful for loading UI checks.
 
 ## package:http
 
 ```dart
+import 'package:flutter_api_scenarios/flutter_api_scenarios.dart';
+import 'package:flutter_api_scenarios/flutter_api_scenarios_http.dart';
+import 'package:http/http.dart' as http;
+
+final scenarios = ApiScenarioController(
+  scenarios: [
+    ApiScenario(name: 'empty', routes: [
+      ApiRoute.get('/users', response: {'users': []}),
+    ]),
+  ],
+  initialScenario: 'empty',
+  fallback: ApiScenarioFallback.throwError,
+);
 final client = ApiScenarioHttpClient(scenarios, innerClient: http.Client());
 try {
-  final response = await client.get(Uri.parse('https://api.example.test/users'));
+  final response = await client.get(
+    Uri.parse('https://api.example.test/users'),
+  );
+  print(response.statusCode); // 200
 } finally {
   client.close();
+  await scenarios.dispose();
 }
 ```
 
-The wrapper implements `http.Client`. It closes its wrapped client when closed. If unmatched requests use `passThrough`, the original method, URL, headers, and body bytes are forwarded to the inner client. Provide an `innerClient` to control the real transport; otherwise a default `http.Client` is created.
+`ApiScenarioHttpClient` implements `http.Client` and owns/closes its wrapped client. If no `innerClient` is supplied, it creates a default client. For unmatched pass-through requests, it buffers the outgoing body to inspect it and forwards the method, URL, headers, bytes, and standard request flags; streaming uploads therefore do not remain streaming.
 
-## Flutter debug panel
+## Fallback and release safety
 
-The separate `flutter_api_scenarios_flutter` package exposes `ApiScenarioDebugPanel`. The floating button and sheet are absent in release mode by default. The sheet switches scenarios, displays recent method/path/status/duration entries, and clears the log. To open it from app code, attach a `GlobalKey<ApiScenarioDebugPanelState>` and call `key.currentState?.open()`.
+An unmatched request always uses the configured `fallback`:
 
-```dart
-final panelKey = GlobalKey<ApiScenarioDebugPanelState>();
+* `passThrough` is the default and sends the unmatched request to the real API via the underlying client.
+* `mockResponse` returns `fallbackResponse` for unmatched requests.
+* `throwError` throws `ApiScenarioException`. Choose it in tests and local scenarios when you need to ensure unmatched requests never reach a real server.
 
-MaterialApp(
-  home: ApiScenarioDebugPanel(
-    key: panelKey,
-    controller: scenarios,
-    child: const HomePage(),
-  ),
-)
-```
-
-The panel requires the controller to be available. If the controller was not constructed, do not install the panel or interceptor; the app then uses its ordinary client. The panel does not intercept requests itself.
-
-## Release safety
-
-Keep scenario construction and interceptor/client installation inside a Flutter `kDebugMode` branch. The UI hiding behavior is not a transport safety boundary: a controller attached to a client still serves scenarios when the panel is hidden.
+The Flutter panel only hides its UI in release mode. If its controller remains attached to a client, interception continues. Exclude scenario setup and client wrapping from release builds:
 
 ```dart
-ApiScenarioController? scenarios;
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_api_scenarios/flutter_api_scenarios.dart';
+import 'package:flutter_api_scenarios/flutter_api_scenarios_dio.dart';
+import 'package:flutter_api_scenarios_flutter/flutter_api_scenarios_flutter.dart';
+
 final dio = Dio();
-
+ApiScenarioController? scenarios;
 if (kDebugMode) {
-  scenarios = ApiScenarioController(
-    scenarios: debugScenarios,
+  final controller = ApiScenarioController(
+    scenarios: [
+      ApiScenario(name: 'success', routes: [
+        ApiRoute.get('/users', response: {'users': []}),
+      ]),
+    ],
     initialScenario: 'success',
+    fallback: ApiScenarioFallback.throwError,
     rejectActivationInRelease: true,
   );
-  dio.interceptors.add(ApiScenarioDioInterceptor(scenarios));
+  scenarios = controller;
+  dio.interceptors.add(ApiScenarioDioInterceptor(controller));
 }
 
-// Only wrap the app when scenarios != null.
+Widget buildApp(Widget home) {
+  final controller = scenarios;
+  if (controller == null) return MaterialApp(home: home);
+  return MaterialApp(
+    home: ApiScenarioDebugPanel(controller: controller, child: home),
+  );
+}
 ```
 
-`rejectActivationInRelease` is opt-in and checks Dart's `dart.vm.product` environment constant when the controller is created and when a scenario is switched. It throws `StateError` in product mode. It is a backstop; excluding the setup from release builds remains the primary protection. Tests can inject `isReleaseMode: () => true` to check the guard.
+`rejectActivationInRelease` is opt-in. It checks `dart.vm.product` at controller construction and scenario activation, and throws `StateError` when true. It does not remove an already-installed interceptor, prevent direct route resolution, detect every custom release-like build, or protect a build where the guard is disabled. `kDebugMode`-guarded setup is the primary release boundary. The guard accepts an injectable mode check for tests.
 
-## Fixtures
+## Logs and lifecycle
 
-Fixtures load through a callback, so Flutter apps can use `rootBundle` without the core package depending on Flutter or a filesystem:
+`controller.logs` is an immutable snapshot; `logsStream` and `scenarioStream` publish updates. Logs are capped by `maxLogEntries` (default 100) and do not retain request headers or bodies. Their duration measures scenario resolution, including configured delay and response callbacks; for pass-through requests it does not measure network time. Call `controller.dispose()` when finished, close `ApiScenarioHttpClient`, and close owned Dio instances according to your app's lifecycle.
 
-```dart
-final fixtures = ApiScenarioFixtures((path) => rootBundle.loadString(path));
-final usersRoute = await fixtures.route(
-  method: 'GET', path: '/users', fixturePath: 'assets/scenarios/users.json');
-```
-
-The root `example/fixtures` directory contains sample JSON payloads for success, empty, unauthorized, server error, timeout, and slow network scenarios. Timeout and delay are route behavior, not properties encoded in JSON: use `failure: ApiScenarioFailure.timeout` and `delay: Duration(...)` on the route. Fixture parse and read errors include the path.
-
-## Determinism and logs
-
-Static responses repeat exactly; callback responses are deterministic when the callback is deterministic. Delays use real elapsed time, so use zero delay in fast tests. `controller.logs` returns an immutable snapshot and `logsStream` emits updates. The log is capped by `maxLogEntries` (default 100) and does not retain request bodies or headers. Call `dispose()` when the controller is no longer needed.
-
-## Development
-
-Run the core package checks from the repository root:
+## Validate locally
 
 ```sh
 dart pub get
 dart format --set-exit-if-changed lib test
 dart analyze
 dart test
+dart pub publish --dry-run
 ```
 
-The Flutter companion uses a local path override in `integrations/flutter/pubspec_overrides.yaml` for development in this repository. From that directory, run `flutter pub get`, `dart analyze lib`, and `flutter test` when adding Flutter tests. The override is local development configuration; the published companion package depends on the published core package version.
+The Flutter panel is a separate package in `integrations/flutter`. It has a complete example and widget test under that directory. Its sibling path overrides are only for repository development and are not included in the pub archives.

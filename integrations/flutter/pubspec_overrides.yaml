@@ -1,3 +1,4 @@
+# Local repository development only. This file is not part of the published archive.
 dependency_overrides:
   flutter_api_scenarios:
     path: ../..

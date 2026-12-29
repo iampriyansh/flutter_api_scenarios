@@ -59,8 +59,12 @@ class ApiRoute {
     this.matchRequestBody = false,
   })  : response = _freeze(response),
         headers = Map.unmodifiable(headers),
-        queryParameters =
-            queryParameters == null ? null : Map.unmodifiable(queryParameters),
+        queryParameters = queryParameters == null
+            ? null
+            : Map.unmodifiable({
+                for (final entry in queryParameters.entries)
+                  entry.key: _freeze(entry.value),
+              }),
         requestBody = _freeze(requestBody) {
     if (method.trim().isEmpty) throw ArgumentError.value(method, 'method');
     if (!path.startsWith('/')) {

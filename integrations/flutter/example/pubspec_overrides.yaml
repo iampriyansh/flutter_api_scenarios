@@ -1,0 +1,4 @@
+# Local repository development only; omitted from the published archive.
+dependency_overrides:
+  flutter_api_scenarios:
+    path: ../../..
